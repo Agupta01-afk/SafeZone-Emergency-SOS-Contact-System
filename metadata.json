@@ -1,0 +1,8 @@
+{
+  "name": "SafeZone",
+  "description": "Emergency SOS Contact System for college students to manage trusted emergency contacts and prepare emergency messages.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
