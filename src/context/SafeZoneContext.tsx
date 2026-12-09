@@ -10,12 +10,26 @@ import { apiService, type AppUser } from '../services/apiService';
 import type {
   ActivityNotification,
   ContactPriority,
+  NotificationPreference,
+  ProviderCapabilities,
   SafetyPreferences,
+  SosAlertMode,
+  SosAlertRecord,
   SosDraft,
   StudentProfile,
   ToastMessage,
   TrustedContact,
 } from '../types/safezone';
+
+export interface ContactInputPayload {
+  name: string;
+  relationship: string;
+  country_code: string;
+  phone: string;
+  email: string;
+  notification_preference: NotificationPreference;
+  priority: ContactPriority;
+}
 
 interface SafeZoneContextValue {
   user: AppUser | null;
@@ -23,10 +37,15 @@ interface SafeZoneContextValue {
   dataLoading: boolean;
   actionLoading: boolean;
   dataError: string | null;
+  isOffline: boolean;
   contacts: TrustedContact[];
   profile: StudentProfile;
   preferences: SafetyPreferences;
   drafts: SosDraft[];
+  alerts: SosAlertRecord[];
+  capabilities: ProviderCapabilities;
+  newRecoveryKey: string | null;
+  dismissNewRecoveryKey: () => void;
   notifications: ActivityNotification[];
   toasts: ToastMessage[];
   signIn: (email: string, password: string) => Promise<void>;
@@ -34,23 +53,19 @@ interface SafeZoneContextValue {
     name: string;
     email: string;
     password: string;
-  }) => Promise<void>;
+  }) => Promise<string>;
   signOut: () => Promise<void>;
+  refreshSession: () => Promise<void>;
   changePassword: (currentPassword: string, newPassword: string) => Promise<void>;
+  regenerateRecoveryKey: (currentPassword: string) => Promise<string>;
+  requestEmailChange: (newEmail: string, currentPassword: string) => Promise<void>;
+  verifyEmailChange: (code: string) => Promise<void>;
+  cancelEmailChange: () => Promise<void>;
+  deleteAccount: (currentPassword: string, confirmation: string) => Promise<void>;
   refreshData: () => Promise<void>;
-  addContact: (input: {
-    name: string;
-    phone: string;
-    priority: ContactPriority;
-  }) => Promise<TrustedContact>;
-  updateContact: (
-    id: string,
-    input: {
-      name: string;
-      phone: string;
-      priority: ContactPriority;
-    }
-  ) => Promise<TrustedContact>;
+  addContact: (input: ContactInputPayload) => Promise<TrustedContact>;
+  updateContact: (id: string, input: ContactInputPayload) => Promise<TrustedContact>;
+  reorderContacts: (orderedIds: string[]) => Promise<void>;
   deleteContact: (id: string) => Promise<void>;
   updateDisplayName: (displayName: string) => Promise<void>;
   updateProfileAndPreferences: (
@@ -62,6 +77,19 @@ interface SafeZoneContextValue {
     location_text: string;
   }) => Promise<SosDraft>;
   deleteSosDraft: (id: string) => Promise<void>;
+  createSosAlert: (input: {
+    idempotency_key: string;
+    mode: SosAlertMode;
+    message: string;
+    recipient_ids: string[];
+    location_included: boolean;
+    location_summary: string;
+  }) => Promise<SosAlertRecord>;
+  cancelSosAlert: (alertId: string) => Promise<SosAlertRecord>;
+  dispatchSosAlert: (alertId: string) => Promise<SosAlertRecord>;
+  retrySosAlert: (alertId: string) => Promise<SosAlertRecord>;
+  deleteSosAlert: (alertId: string) => Promise<void>;
+  clearStoredLocations: () => Promise<void>;
   markAllNotificationsRead: () => void;
   pushToast: (toast: Omit<ToastMessage, 'id'>) => void;
   dismissToast: (id: string) => void;
@@ -74,6 +102,21 @@ const EMPTY_PROFILE: StudentProfile = {
   phone: '',
   campus_info: '',
   use_initials_avatar: false,
+  has_recovery_key: false,
+  recovery_key_updated_at: null,
+  pending_email: null,
+  pending_email_expires_at: null,
+};
+
+const DEFAULT_CAPABILITIES: ProviderCapabilities = {
+  smsConfigured: false,
+  smsProvider: null,
+  emailConfigured: false,
+  emailProvider: null,
+  pushConfigured: false,
+  emergencyServicesConfigured: false,
+  testModeAvailable: true,
+  mockProvidersActive: false,
 };
 
 const SafeZoneContext = createContext<SafeZoneContextValue | null>(null);
@@ -84,14 +127,32 @@ export function SafeZoneProvider({ children }: { children: React.ReactNode }) {
   const [dataLoading, setDataLoading] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [dataError, setDataError] = useState<string | null>(null);
+  const [isOffline, setIsOffline] = useState(
+    typeof navigator !== 'undefined' ? !navigator.onLine : false
+  );
 
   const [contacts, setContacts] = useState<TrustedContact[]>([]);
   const [profile, setProfile] = useState<StudentProfile>(EMPTY_PROFILE);
   const [preferences, setPreferences] =
     useState<SafetyPreferences>(DEFAULT_PREFERENCES);
   const [drafts, setDrafts] = useState<SosDraft[]>([]);
+  const [alerts, setAlerts] = useState<SosAlertRecord[]>([]);
+  const [capabilities, setCapabilities] =
+    useState<ProviderCapabilities>(DEFAULT_CAPABILITIES);
+  const [newRecoveryKey, setNewRecoveryKey] = useState<string | null>(null);
   const [notifications, setNotifications] = useState<ActivityNotification[]>([]);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
+
+  useEffect(() => {
+    const handleOnline = () => setIsOffline(false);
+    const handleOffline = () => setIsOffline(true);
+    window.addEventListener('online', handleOnline);
+    window.addEventListener('offline', handleOffline);
+    return () => {
+      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', handleOffline);
+    };
+  }, []);
 
   const dismissToast = useCallback((id: string) => {
     setToasts((prev) => prev.filter((t) => t.id !== id));
@@ -103,7 +164,7 @@ export function SafeZoneProvider({ children }: { children: React.ReactNode }) {
       setToasts([{ ...toast, id }]);
       window.setTimeout(() => {
         dismissToast(id);
-      }, 3600);
+      }, 4000);
     },
     [dismissToast]
   );
@@ -116,7 +177,7 @@ export function SafeZoneProvider({ children }: { children: React.ReactNode }) {
       created_at: new Date().toISOString(),
       read: false,
     };
-    setNotifications((prev) => [entry, ...prev].slice(0, 10));
+    setNotifications((prev) => [entry, ...prev].slice(0, 12));
   }, []);
 
   const clearUserData = useCallback(() => {
@@ -124,6 +185,8 @@ export function SafeZoneProvider({ children }: { children: React.ReactNode }) {
     setProfile(EMPTY_PROFILE);
     setPreferences(DEFAULT_PREFERENCES);
     setDrafts([]);
+    setAlerts([]);
+    setNewRecoveryKey(null);
     setNotifications([]);
     setDataError(null);
   }, []);
@@ -137,6 +200,8 @@ export function SafeZoneProvider({ children }: { children: React.ReactNode }) {
       setPreferences(workspace.preferences);
       setContacts(workspace.contacts);
       setDrafts(workspace.drafts);
+      setAlerts(workspace.alerts);
+      setCapabilities(workspace.capabilities);
     } catch (err) {
       const msg =
         err instanceof Error
@@ -181,6 +246,16 @@ export function SafeZoneProvider({ children }: { children: React.ReactNode }) {
     await loadUserWorkspace();
   }, [loadUserWorkspace, user]);
 
+  const refreshSession = useCallback(async () => {
+    const renewed = await apiService.refreshSession();
+    setUser(renewed);
+    pushToast({
+      variant: 'info',
+      title: 'Session renewed',
+      description: 'Your sign-in session has been extended.',
+    });
+  }, [pushToast]);
+
   const signIn = useCallback(
     async (email: string, password: string) => {
       setActionLoading(true);
@@ -200,10 +275,12 @@ export function SafeZoneProvider({ children }: { children: React.ReactNode }) {
     async (params: { name: string; email: string; password: string }) => {
       setActionLoading(true);
       try {
-        const registeredUser = await apiService.signUp(params);
+        const { user: registeredUser, recoveryKey } = await apiService.signUp(params);
         setToasts([]);
         setUser(registeredUser);
+        setNewRecoveryKey(recoveryKey);
         await loadUserWorkspace();
+        return recoveryKey;
       } finally {
         setActionLoading(false);
       }
@@ -235,7 +312,7 @@ export function SafeZoneProvider({ children }: { children: React.ReactNode }) {
         pushToast({
           variant: 'success',
           title: 'Password updated',
-          description: 'Your account password has been changed.',
+          description: 'Your account password has been changed and other sessions signed out.',
         });
       } finally {
         setActionLoading(false);
@@ -244,16 +321,124 @@ export function SafeZoneProvider({ children }: { children: React.ReactNode }) {
     [pushToast]
   );
 
+  const regenerateRecoveryKey = useCallback(
+    async (currentPassword: string) => {
+      setActionLoading(true);
+      try {
+        const result = await apiService.regenerateRecoveryKey(currentPassword);
+        setNewRecoveryKey(result.recoveryKey);
+        setProfile((prev) => ({
+          ...prev,
+          has_recovery_key: true,
+          recovery_key_updated_at: result.updatedAt,
+        }));
+        appendNotification(
+          'Recovery key rotated',
+          'A new single-use personal recovery key was generated for your account.'
+        );
+        pushToast({
+          variant: 'success',
+          title: 'New recovery key created',
+          description: 'Store this key offline in a safe place—it is shown only once.',
+        });
+        return result.recoveryKey;
+      } finally {
+        setActionLoading(false);
+      }
+    },
+    [appendNotification, pushToast]
+  );
+
+  const requestEmailChange = useCallback(
+    async (newEmail: string, currentPassword: string) => {
+      setActionLoading(true);
+      try {
+        const res = await apiService.requestEmailChange({ newEmail, currentPassword });
+        setProfile((prev) => ({
+          ...prev,
+          pending_email: res.pending_email,
+          pending_email_expires_at: res.expires_at,
+        }));
+        pushToast({
+          variant: 'info',
+          title: 'Verification code sent',
+          description: `Check ${res.pending_email} for your 6-digit verification code.`,
+        });
+      } finally {
+        setActionLoading(false);
+      }
+    },
+    [pushToast]
+  );
+
+  const verifyEmailChange = useCallback(
+    async (code: string) => {
+      setActionLoading(true);
+      try {
+        const res = await apiService.verifyEmailChange(code);
+        setUser((prev) => (prev ? { ...prev, email: res.email } : prev));
+        setProfile((prev) => ({
+          ...prev,
+          email: res.email,
+          pending_email: null,
+          pending_email_expires_at: null,
+        }));
+        appendNotification('Email updated', `Verified new sign-in email ${res.email}.`);
+        pushToast({
+          variant: 'success',
+          title: 'Email verified and updated',
+          description: `Your active sign-in email is now ${res.email}.`,
+        });
+      } finally {
+        setActionLoading(false);
+      }
+    },
+    [appendNotification, pushToast]
+  );
+
+  const cancelEmailChange = useCallback(async () => {
+    setActionLoading(true);
+    try {
+      await apiService.cancelEmailChange();
+      setProfile((prev) => ({
+        ...prev,
+        pending_email: null,
+        pending_email_expires_at: null,
+      }));
+    } finally {
+      setActionLoading(false);
+    }
+  }, []);
+
+  const deleteAccount = useCallback(
+    async (currentPassword: string, confirmation: string) => {
+      setActionLoading(true);
+      try {
+        await apiService.deleteAccount({ currentPassword, confirmation });
+        setUser(null);
+        clearUserData();
+        pushToast({
+          variant: 'info',
+          title: 'Account deleted',
+          description: 'Your account and all associated SafeZone records were permanently removed.',
+        });
+      } finally {
+        setActionLoading(false);
+      }
+    },
+    [clearUserData, pushToast]
+  );
+
   const addContact = useCallback(
-    async (input: { name: string; phone: string; priority: ContactPriority }) => {
+    async (input: ContactInputPayload) => {
       if (!user) throw new Error('You must be signed in to add contacts.');
       setActionLoading(true);
       try {
         const created = await apiService.createContact(input);
-        setContacts((prev) => [created, ...prev]);
+        setContacts((prev) => [...prev, created]);
         appendNotification(
           'Emergency contact added',
-          `${created.name} (${created.priority} priority) saved to your account.`
+          `${created.name} (${created.relationship}) saved to your account.`
         );
         pushToast({
           variant: 'success',
@@ -274,10 +459,7 @@ export function SafeZoneProvider({ children }: { children: React.ReactNode }) {
   );
 
   const updateContact = useCallback(
-    async (
-      id: string,
-      input: { name: string; phone: string; priority: ContactPriority }
-    ) => {
+    async (id: string, input: ContactInputPayload) => {
       if (!user) throw new Error('You must be signed in to update contacts.');
       setActionLoading(true);
       try {
@@ -303,6 +485,27 @@ export function SafeZoneProvider({ children }: { children: React.ReactNode }) {
       }
     },
     [appendNotification, pushToast, user]
+  );
+
+  const reorderContacts = useCallback(
+    async (orderedIds: string[]) => {
+      if (!user) return;
+      const orderMap = new Map(orderedIds.map((id, idx) => [id, idx]));
+      setContacts((prev) =>
+        [...prev]
+          .map((c) => ({ ...c, sort_order: orderMap.get(c.id) ?? c.sort_order }))
+          .sort((a, b) => a.sort_order - b.sort_order)
+      );
+      try {
+        await apiService.reorderContacts(orderedIds);
+      } catch (err) {
+        await loadUserWorkspace();
+        const msg =
+          err instanceof Error ? err.message : 'Unable to save recipient order.';
+        pushToast({ variant: 'error', title: 'Reorder failed', description: msg });
+      }
+    },
+    [loadUserWorkspace, pushToast, user]
   );
 
   const deleteContact = useCallback(
@@ -417,7 +620,7 @@ export function SafeZoneProvider({ children }: { children: React.ReactNode }) {
           variant: 'success',
           title: 'SOS draft saved',
           description:
-            'Your message draft is saved and ready to copy or share with your emergency contacts.',
+            'Your message draft is saved and ready to copy or share manually.',
         });
         return created;
       } catch (err) {
@@ -461,6 +664,121 @@ export function SafeZoneProvider({ children }: { children: React.ReactNode }) {
     [pushToast, user]
   );
 
+  const upsertAlertInState = useCallback((record: SosAlertRecord) => {
+    setAlerts((prev) => {
+      const exists = prev.some((a) => a.id === record.id);
+      if (exists) {
+        return prev.map((a) => (a.id === record.id ? record : a));
+      }
+      return [record, ...prev];
+    });
+  }, []);
+
+  const createSosAlert = useCallback(
+    async (input: {
+      idempotency_key: string;
+      mode: SosAlertMode;
+      message: string;
+      recipient_ids: string[];
+      location_included: boolean;
+      location_summary: string;
+    }) => {
+      const record = await apiService.createSosAlert(input);
+      upsertAlertInState(record);
+      return record;
+    },
+    [upsertAlertInState]
+  );
+
+  const cancelSosAlert = useCallback(
+    async (alertId: string) => {
+      const record = await apiService.cancelSosAlert(alertId);
+      upsertAlertInState(record);
+      appendNotification('SOS send cancelled', 'Alert cancelled before dispatch.');
+      pushToast({
+        variant: 'info',
+        title: 'SOS cancelled',
+        description: 'No messages were dispatched.',
+      });
+      return record;
+    },
+    [appendNotification, pushToast, upsertAlertInState]
+  );
+
+  const dispatchSosAlert = useCallback(
+    async (alertId: string) => {
+      const record = await apiService.dispatchSosAlert(alertId);
+      upsertAlertInState(record);
+      const label =
+        record.mode === 'test'
+          ? 'Test simulation completed'
+          : record.status === 'completed'
+          ? 'SOS alert dispatched'
+          : 'SOS dispatch completed with notices';
+      appendNotification(label, `Status: ${record.status}`);
+      return record;
+    },
+    [appendNotification, upsertAlertInState]
+  );
+
+  const retrySosAlert = useCallback(
+    async (alertId: string) => {
+      setActionLoading(true);
+      try {
+        const record = await apiService.retrySosAlert(alertId);
+        upsertAlertInState(record);
+        return record;
+      } finally {
+        setActionLoading(false);
+      }
+    },
+    [upsertAlertInState]
+  );
+
+  const deleteSosAlert = useCallback(
+    async (alertId: string) => {
+      setActionLoading(true);
+      try {
+        await apiService.deleteSosAlert(alertId);
+        setAlerts((prev) => prev.filter((a) => a.id !== alertId));
+        pushToast({
+          variant: 'info',
+          title: 'Alert record deleted',
+          description: 'The SOS alert record was removed from your account.',
+        });
+      } finally {
+        setActionLoading(false);
+      }
+    },
+    [pushToast]
+  );
+
+  const clearStoredLocations = useCallback(async () => {
+    setActionLoading(true);
+    try {
+      await apiService.clearStoredLocations();
+      setAlerts((prev) =>
+        prev.map((a) => ({
+          ...a,
+          location_included: false,
+          location_summary: '',
+        }))
+      );
+      setDrafts((prev) => prev.map((d) => ({ ...d, location_text: '' })));
+      appendNotification(
+        'Location history cleared',
+        'Stored location details were removed from your saved drafts and alert history.'
+      );
+      pushToast({
+        variant: 'success',
+        title: 'Stored locations cleared',
+        description: 'Location snapshots have been removed from past records.',
+      });
+    } finally {
+      setActionLoading(false);
+    }
+  }, [appendNotification, pushToast]);
+
   const markAllNotificationsRead = useCallback(() => {
     setNotifications((prev) => prev.map((n) => ({ ...n, read: true })));
   }, []);
@@ -473,24 +791,42 @@ export function SafeZoneProvider({ children }: { children: React.ReactNode }) {
         dataLoading,
         actionLoading,
         dataError,
+        isOffline,
         contacts,
         profile,
         preferences,
         drafts,
+        alerts,
+        capabilities,
+        newRecoveryKey,
+        dismissNewRecoveryKey: () => setNewRecoveryKey(null),
         notifications,
         toasts,
         signIn,
         signUp,
         signOut,
+        refreshSession,
         changePassword,
+        regenerateRecoveryKey,
+        requestEmailChange,
+        verifyEmailChange,
+        cancelEmailChange,
+        deleteAccount,
         refreshData,
         addContact,
         updateContact,
+        reorderContacts,
         deleteContact,
         updateDisplayName,
         updateProfileAndPreferences,
         saveSosDraft,
         deleteSosDraft,
+        createSosAlert,
+        cancelSosAlert,
+        dispatchSosAlert,
+        retrySosAlert,
+        deleteSosAlert,
+        clearStoredLocations,
         markAllNotificationsRead,
         pushToast,
         dismissToast,

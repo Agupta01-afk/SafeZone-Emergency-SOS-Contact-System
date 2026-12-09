@@ -1,6 +1,6 @@
 import React, { useMemo, useState } from 'react';
-import { Loader2, Plus, Search, Users } from 'lucide-react';
-import { useSafeZone } from '../context/SafeZoneContext';
+import { AlertCircle, Loader2, Plus, Search, Users } from 'lucide-react';
+import { useSafeZone, type ContactInputPayload } from '../context/SafeZoneContext';
 import type { ContactPriority, TrustedContact } from '../types/safezone';
 import { filterAndSortContacts } from '../utils/safezoneLogic';
 import { ContactCard } from '../components/ContactCard';
@@ -21,18 +21,23 @@ export function TrustedContacts() {
     actionLoading,
     addContact,
     updateContact,
+    reorderContacts,
     deleteContact,
   } = useSafeZone();
   const [searchQuery, setSearchQuery] = useState('');
   const [priorityFilter, setPriorityFilter] = useState<ContactPriority | 'All'>('All');
+  const [orderMode, setOrderMode] = useState<'custom' | 'priority'>('custom');
   const [modalOpen, setModalOpen] = useState(false);
   const [editingContact, setEditingContact] = useState<TrustedContact | null>(null);
   const [contactToDelete, setContactToDelete] = useState<TrustedContact | null>(null);
 
   const filteredContacts = useMemo(
-    () => filterAndSortContacts(contacts, searchQuery, priorityFilter),
-    [contacts, searchQuery, priorityFilter]
+    () => filterAndSortContacts(contacts, searchQuery, priorityFilter, orderMode),
+    [contacts, searchQuery, priorityFilter, orderMode]
   );
+
+  const canReorder =
+    orderMode === 'custom' && !searchQuery.trim() && priorityFilter === 'All';
 
   const handleOpenAdd = () => {
     setEditingContact(null);
@@ -44,16 +49,22 @@ export function TrustedContacts() {
     setModalOpen(true);
   };
 
-  const handleSave = async (data: {
-    name: string;
-    phone: string;
-    priority: ContactPriority;
-  }) => {
+  const handleSave = async (data: ContactInputPayload) => {
     if (editingContact) {
       await updateContact(editingContact.id, data);
     } else {
       await addContact(data);
     }
+  };
+
+  const handleMove = async (contact: TrustedContact, direction: -1 | 1) => {
+    const idx = filteredContacts.findIndex((c) => c.id === contact.id);
+    const swapIdx = idx + direction;
+    if (idx === -1 || swapIdx < 0 || swapIdx >= filteredContacts.length) return;
+    const nextOrder = [...filteredContacts];
+    const [moved] = nextOrder.splice(idx, 1);
+    nextOrder.splice(swapIdx, 0, moved);
+    await reorderContacts(nextOrder.map((c) => c.id));
   };
 
   return (
@@ -65,7 +76,7 @@ export function TrustedContacts() {
             Emergency Contacts
           </h2>
           <p className="text-sm text-slate-600 mt-1">
-            Manage parents, guardians, and friends who should be reached first during an emergency.
+            Add, validate, and order the people who should receive your SOS alerts.
           </p>
         </div>
 
@@ -79,8 +90,20 @@ export function TrustedContacts() {
         </button>
       </div>
 
-      {/* Search & Priority Filter Bar */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+      {contacts.length === 0 && !dataLoading && (
+        <div
+          role="status"
+          className="p-4 rounded-xl bg-amber-50 border border-amber-200 text-xs sm:text-sm text-amber-950 flex items-start gap-3"
+        >
+          <AlertCircle className="w-5 h-5 text-amber-700 shrink-0 mt-0.5" aria-hidden="true" />
+          <span>
+            <strong>No SOS recipients configured.</strong> Add at least one emergency contact with a country-validated phone number (and optional email) before preparing an SOS alert.
+          </span>
+        </div>
+      )}
+
+      {/* Search, Priority Filter & Sort Mode Bar */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="relative flex-1">
           <Search
             className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none"
@@ -94,38 +117,53 @@ export function TrustedContacts() {
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search by name, phone number, or priority..."
+            placeholder="Search by name, relationship, phone, email, or priority..."
             className="w-full pl-10 pr-4 py-2 rounded-lg border border-slate-200 text-sm text-navy-900 placeholder:text-slate-400 focus:outline-none focus:border-navy-700 focus:ring-2 focus:ring-navy-700/15"
           />
         </div>
 
-        <div
-          className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg self-start md:self-auto"
-          role="group"
-          aria-label="Filter contacts by priority"
-        >
-          {PRIORITY_FILTERS.map((level) => {
-            const active = priorityFilter === level;
-            return (
-              <button
-                key={level}
-                type="button"
-                onClick={() => setPriorityFilter(level)}
-                className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
-                  active
-                    ? 'bg-white text-navy-900 shadow-xs'
-                    : 'text-slate-600 hover:text-navy-900'
-                }`}
-              >
-                {level}
-              </button>
-            );
-          })}
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="flex items-center gap-1 p-1 bg-slate-100 rounded-lg"
+            role="group"
+            aria-label="Filter contacts by priority"
+          >
+            {PRIORITY_FILTERS.map((level) => {
+              const active = priorityFilter === level;
+              return (
+                <button
+                  key={level}
+                  type="button"
+                  onClick={() => setPriorityFilter(level)}
+                  className={`px-3 py-1.5 rounded-md text-xs font-semibold transition-colors whitespace-nowrap ${
+                    active
+                      ? 'bg-white text-navy-900 shadow-xs'
+                      : 'text-slate-600 hover:text-navy-900'
+                  }`}
+                >
+                  {level}
+                </button>
+              );
+            })}
+          </div>
+
+          <label htmlFor="contact-order-mode" className="sr-only">
+            Order contacts by
+          </label>
+          <select
+            id="contact-order-mode"
+            value={orderMode}
+            onChange={(e) => setOrderMode(e.target.value as 'custom' | 'priority')}
+            className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-xs font-semibold text-navy-900 focus:outline-none focus:border-navy-700"
+          >
+            <option value="custom">Custom SOS Order</option>
+            <option value="priority">Priority (High to Low)</option>
+          </select>
         </div>
       </div>
 
       {/* Summary line */}
-      <div className="flex items-center justify-between text-xs text-slate-500 px-1">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500 px-1">
         <span className="tabular-nums flex items-center gap-2">
           {dataLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
           <span>
@@ -133,14 +171,20 @@ export function TrustedContacts() {
             {contacts.length === 1 ? '' : 's'}
           </span>
         </span>
-        <span>Ordered by priority (High to Low)</span>
+        <span>
+          {canReorder
+            ? 'Use arrows on each card to set SOS recipient order'
+            : orderMode === 'priority'
+            ? 'Ordered by priority (High to Low)'
+            : 'Clear search & filter to reorder recipients'}
+        </span>
       </div>
 
       {/* Contacts List or Loading/Empty States */}
       {dataLoading && contacts.length === 0 ? (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          <div className="h-24 bg-white border border-slate-200 rounded-xl animate-pulse" />
-          <div className="h-24 bg-white border border-slate-200 rounded-xl animate-pulse" />
+          <div className="h-28 bg-white border border-slate-200 rounded-xl animate-pulse" />
+          <div className="h-28 bg-white border border-slate-200 rounded-xl animate-pulse" />
         </div>
       ) : contacts.length === 0 ? (
         <div className="bg-white border border-slate-200 rounded-2xl p-10 text-center">
@@ -151,7 +195,7 @@ export function TrustedContacts() {
             No emergency contacts yet
           </h3>
           <p className="mt-1.5 text-sm text-slate-600 max-w-md mx-auto">
-            Add your parents, siblings, hostel roommate, or local campus guardian so their numbers are always one tap away.
+            Add your parents, siblings, hostel roommate, or local campus guardian with validated phone numbers and notification preferences.
           </p>
           <button
             type="button"
@@ -183,10 +227,14 @@ export function TrustedContacts() {
         </div>
       ) : (
         <div className="grid grid-cols-1 xl:grid-cols-2 gap-4">
-          {filteredContacts.map((contact) => (
+          {filteredContacts.map((contact, idx) => (
             <ContactCard
               key={contact.id}
               contact={contact}
+              canMoveUp={canReorder && idx > 0}
+              canMoveDown={canReorder && idx < filteredContacts.length - 1}
+              onMoveUp={canReorder ? (c) => void handleMove(c, -1) : undefined}
+              onMoveDown={canReorder ? (c) => void handleMove(c, 1) : undefined}
               onEdit={handleOpenEdit}
               onDelete={(target) => setContactToDelete(target)}
             />

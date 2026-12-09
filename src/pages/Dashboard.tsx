@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
 import {
   AlertCircle,
   ArrowRight,
+  Info,
   MapPin,
   Moon,
   RefreshCw,
@@ -20,6 +21,7 @@ import { ContactCard } from '../components/ContactCard';
 import { StatCard } from '../components/StatCard';
 import { SafetyTipCard } from '../components/SafetyTipCard';
 import { ConfirmationModal } from '../components/ConfirmationModal';
+import { RecoveryKeyBanner } from '../components/RecoveryKeyBanner';
 
 const TIP_ICONS = [Moon, MapPin, ShieldCheck];
 
@@ -28,6 +30,8 @@ export function Dashboard() {
   const {
     contacts,
     drafts,
+    alerts,
+    capabilities,
     profile,
     preferences,
     dataLoading,
@@ -36,133 +40,147 @@ export function Dashboard() {
   } = useSafeZone();
   const [sosConfirmOpen, setSosConfirmOpen] = useState(false);
 
-  const sortedContacts = filterAndSortContacts(contacts, '');
+  const sortedContacts = filterAndSortContacts(contacts, '', 'All', 'custom');
   const quickContacts = sortedContacts.slice(0, 3);
   const completion = calculateProfileCompletion(profile, contacts);
 
   const highCount = contacts.filter((c) => c.priority === 'High').length;
   const mediumCount = contacts.filter((c) => c.priority === 'Medium').length;
   const lowCount = contacts.filter((c) => c.priority === 'Low').length;
-
   const isSetupReady =
-    contacts.length > 0 && Boolean(profile.display_name.trim());
+    contacts.length > 0 &&
+    (preferences.default_contact_ids.length > 0 || preferences.auto_select_high_priority);
+
+  const firstName = profile.display_name.trim().split(/\s+/)[0] || 'Student';
+
+  const providerSummary = [
+    capabilities.smsConfigured ? `SMS (${capabilities.smsProvider})` : 'SMS unavailable',
+    capabilities.emailConfigured ? `Email (${capabilities.emailProvider})` : 'Email unavailable',
+  ].join(' · ');
 
   return (
     <div className="space-y-8">
+      <RecoveryKeyBanner />
+
       {dataError && (
         <div
           role="alert"
-          className="p-4 rounded-xl bg-red-50 border border-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs sm:text-sm text-red-800"
+          className="p-4 rounded-xl bg-red-50 border border-red-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
         >
-          <div className="flex items-start gap-2.5">
-            <AlertCircle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+          <div className="flex items-start gap-2.5 text-sm text-red-800">
+            <AlertCircle className="w-5 h-5 text-red-600 shrink-0 mt-0.5" />
             <span>{dataError}</span>
           </div>
           <button
             type="button"
             onClick={() => void refreshData()}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-red-200 text-red-700 font-semibold text-xs hover:bg-red-100 shrink-0"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white border border-red-200 text-xs font-semibold text-red-700 hover:bg-red-100 self-start sm:self-auto"
           >
             <RefreshCw className="w-3.5 h-3.5" />
-            <span>Retry</span>
+            <span>Retry Sync</span>
           </button>
         </div>
       )}
 
       {/* A. Welcome Section */}
-      <section className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <section className="flex flex-col md:flex-row md:items-end justify-between gap-4 pb-2 border-b border-slate-200">
         <div>
-          <h2 className="text-2xl sm:text-3xl font-display font-bold text-navy-900 tracking-tight text-balance">
+          <span className="text-xs font-semibold tracking-wider uppercase text-navy-700">
+            SafeZone Student Safety Workspace
+          </span>
+          <h2 className="text-2xl sm:text-3xl font-display font-bold text-navy-900 tracking-tight mt-1">
             Your Safety, Our Priority
           </h2>
-          <p className="mt-1.5 text-sm sm:text-base text-slate-600">
-            Stay connected with the people who matter most.
+          <p className="text-sm sm:text-base text-slate-600 mt-1">
+            Stay connected with the people who matter most,{' '}
+            <span className="font-semibold text-navy-900">{firstName}</span>.
           </p>
         </div>
 
-        <div className="text-sm text-slate-600 flex flex-wrap items-center gap-x-2 gap-y-1">
-          <span className="font-semibold text-navy-900">
-            {profile.display_name || profile.email}
+        <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 bg-white border border-slate-200 px-3.5 py-2 rounded-lg shrink-0">
+          <ShieldCheck className="w-4 h-4 text-emerald-600" aria-hidden="true" />
+          <span className="tabular-nums">
+            {contacts.length} contact{contacts.length === 1 ? '' : 's'} ·{' '}
+            {drafts.length} draft{drafts.length === 1 ? '' : 's'} ·{' '}
+            {alerts.length} alert{alerts.length === 1 ? '' : 's'}
           </span>
-          {profile.campus_info && (
-            <>
-              <span aria-hidden="true" className="text-slate-400">
-                ·
-              </span>
-              <span className="text-slate-500">{profile.campus_info}</span>
-            </>
-          )}
         </div>
       </section>
 
-      {/* Main Focal Split: B. Emergency SOS Card + C. Emergency Contacts Quick Panel */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
-        {/* Emergency SOS Card */}
-        <section
-          aria-labelledby="sos-card-heading"
-          className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 flex flex-col items-center justify-center"
-        >
-          <h3 id="sos-card-heading" className="sr-only">
-            Emergency SOS Message Preparation
-          </h3>
-          <SOSButton onTrigger={() => setSosConfirmOpen(true)} />
-        </section>
+      {/* B + C Primary Workspace Row */}
+      <section className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch">
+        {/* B. Emergency SOS Card */}
+        <div className="lg:col-span-5 bg-white border border-slate-200 rounded-2xl p-6 sm:p-8 flex flex-col items-center justify-center text-center shadow-xs">
+          <div className="mb-6">
+            <h3 className="text-lg font-display font-bold text-navy-900">
+              Emergency SOS
+            </h3>
+            <p className="text-xs sm:text-sm text-slate-600 mt-1 max-w-xs mx-auto">
+              Prepare an SOS alert, review recipients and optional location, or run an isolated test simulation.
+            </p>
+          </div>
 
-        {/* Emergency Contacts Quick Panel */}
-        <section
-          aria-labelledby="quick-contacts-heading"
-          className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-6 flex flex-col justify-between"
-        >
+          <SOSButton onTrigger={() => setSosConfirmOpen(true)} />
+
+          <div className="mt-6 w-full space-y-2 text-left">
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 leading-relaxed flex items-start gap-2">
+              <Info className="w-4 h-4 text-navy-700 shrink-0 mt-0.5" aria-hidden="true" />
+              <span>
+                <strong>What happens next:</strong> Review your message, recipients, and location disclosure before confirming. SafeZone does not contact police or emergency responders ({providerSummary}).
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* C. Trusted Contacts Quick Panel */}
+        <div className="lg:col-span-7 bg-white border border-slate-200 rounded-2xl p-6 flex flex-col justify-between shadow-xs">
           <div>
             <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-slate-100">
-              <div className="min-w-0">
-                <h3
-                  id="quick-contacts-heading"
-                  className="text-base sm:text-lg font-display font-bold text-navy-900"
-                >
-                  Emergency Contacts Quick Panel
-                </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  One-tap call shortcuts to your highest-priority emergency contacts
-                </p>
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-lg bg-navy-50 text-navy-800 border border-navy-100 flex items-center justify-center">
+                  <Users className="w-4 h-4" aria-hidden="true" />
+                </div>
+                <div>
+                  <h3 className="text-base sm:text-lg font-display font-bold text-navy-900">
+                    Emergency Contacts
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Ordered SOS recipients & quick call shortcuts
+                  </p>
+                </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => navigate('/contacts')}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 text-navy-900 text-xs sm:text-sm font-semibold transition-colors whitespace-nowrap shrink-0"
+              <Link
+                to="/contacts"
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-navy-900 hover:bg-navy-800 text-white text-xs font-semibold transition-colors whitespace-nowrap"
               >
                 <span>Manage Contacts</span>
                 <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
-              </button>
+              </Link>
             </div>
 
             {dataLoading && contacts.length === 0 ? (
-              <div className="mt-4 space-y-3">
-                <div className="h-16 bg-slate-100 rounded-xl animate-pulse" />
-                <div className="h-16 bg-slate-100 rounded-xl animate-pulse" />
+              <div className="py-8 space-y-3">
+                <div className="h-12 bg-slate-100 rounded-xl animate-pulse" />
+                <div className="h-12 bg-slate-100 rounded-xl animate-pulse" />
               </div>
             ) : quickContacts.length === 0 ? (
               <div className="py-10 text-center">
-                <div className="w-11 h-11 rounded-full bg-slate-100 text-slate-500 flex items-center justify-center mx-auto mb-3">
-                  <Users className="w-5 h-5" />
-                </div>
                 <p className="text-sm font-semibold text-navy-900">
-                  No emergency contacts saved yet
+                  No emergency contacts configured yet
                 </p>
-                <p className="text-xs text-slate-500 mt-1 max-w-xs mx-auto">
-                  Add family members, roommates, or a local campus guardian so they are ready during an emergency.
+                <p className="text-xs text-slate-500 mt-1 max-w-sm mx-auto">
+                  Add parents, guardians, or a campus roommate so you can reach them or send SOS alerts immediately.
                 </p>
-                <button
-                  type="button"
-                  onClick={() => navigate('/contacts')}
-                  className="mt-4 px-4 py-2 rounded-lg bg-navy-900 hover:bg-navy-800 text-white text-xs font-semibold transition-colors"
+                <Link
+                  to="/contacts"
+                  className="inline-flex items-center gap-1.5 mt-4 px-4 py-2 rounded-lg bg-navy-900 text-white text-xs font-semibold"
                 >
-                  Add First Contact
-                </button>
+                  <span>Add Your First Contact</span>
+                </Link>
               </div>
             ) : (
-              <div className="mt-2 divide-y divide-slate-100">
+              <div className="divide-y divide-slate-100 mt-2">
                 {quickContacts.map((contact) => (
                   <ContactCard key={contact.id} contact={contact} compact />
                 ))}
@@ -170,62 +188,37 @@ export function Dashboard() {
             )}
           </div>
 
-          {contacts.length > 0 && (
-            <div className="mt-4 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2 text-xs text-slate-500">
-              <span className="tabular-nums">
-                Summary: {highCount} High · {mediumCount} Medium · {lowCount} Low
-              </span>
-              <button
-                type="button"
-                onClick={() => navigate('/contacts')}
-                className="font-semibold text-navy-800 hover:text-navy-900 underline-offset-2 hover:underline"
+          {sortedContacts.length > 3 && (
+            <div className="pt-3 mt-2 border-t border-slate-100 text-right">
+              <Link
+                to="/contacts"
+                className="text-xs font-semibold text-navy-700 hover:text-navy-900"
               >
-                View all ({contacts.length})
-              </button>
+                View all {sortedContacts.length} emergency contacts →
+              </Link>
             </div>
           )}
-        </section>
-      </div>
+        </div>
+      </section>
 
       {/* D. Safety Overview */}
       <section aria-labelledby="safety-overview-heading">
-        <div className="flex items-center justify-between mb-4">
-          <h3
-            id="safety-overview-heading"
-            className="text-base sm:text-lg font-display font-bold text-navy-900"
-          >
-            Safety Overview
-          </h3>
-          <button
-            type="button"
-            onClick={() => navigate('/setup')}
-            className="text-xs font-semibold text-navy-700 hover:text-navy-900 hover:underline underline-offset-2"
-          >
-            Review Safety Setup
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        <h3
+          id="safety-overview-heading"
+          className="text-base sm:text-lg font-display font-bold text-navy-900 mb-4"
+        >
+          Safety Overview
+        </h3>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <StatCard
-            label="Total Emergency Contacts"
-            value={dataLoading ? '...' : contacts.length}
+            label="Emergency Contacts"
+            value={contacts.length}
             status={contacts.length > 0 ? 'success' : 'warning'}
-            statusText={contacts.length > 0 ? 'Active' : 'Empty'}
+            statusText={contacts.length > 0 ? 'Active' : 'Needs Contact'}
             helperText={
               contacts.length > 0
-                ? `${highCount} High · ${mediumCount} Medium · ${lowCount} Low priority`
-                : 'Add at least one parent, guardian, or close friend.'
-            }
-          />
-          <StatCard
-            label="Saved SOS Drafts"
-            value={dataLoading ? '...' : drafts.length}
-            status={drafts.length > 0 ? 'success' : 'neutral'}
-            statusText={drafts.length > 0 ? 'Synced' : 'None yet'}
-            helperText={
-              drafts.length > 0
-                ? 'View, copy, or delete saved drafts in SOS Message Preview.'
-                : 'Confirm an SOS draft to store it in your account history.'
+                ? `${highCount} High, ${mediumCount} Medium, ${lowCount} Low priority`
+                : 'Add at least one close family or guardian contact.'
             }
           />
           <StatCard
@@ -275,10 +268,10 @@ export function Dashboard() {
       <ConfirmationModal
         isOpen={sosConfirmOpen}
         variant="emergency"
-        title="Prepare Emergency SOS Message?"
-        description="You are about to open the SOS Message Preview to draft an urgent message for your emergency contacts."
-        notice="Important: SafeZone helps you prepare and copy an emergency message and place direct phone calls. Pressing SOS does not automatically notify emergency responders or send messages on your behalf."
-        confirmLabel="Continue to Message Preview"
+        title="Open SOS Setup & Message Review?"
+        description="You will review your SOS message, select or confirm recipients, and choose whether to include your location before any alert is sent or simulated."
+        notice="Important: SafeZone never contacts police, ambulance, or emergency services automatically. Pressing Continue opens the SOS setup screen without sending any alert yet."
+        confirmLabel="Continue to SOS Setup"
         cancelLabel="Cancel"
         onCancel={() => setSosConfirmOpen(false)}
         onConfirm={() => {

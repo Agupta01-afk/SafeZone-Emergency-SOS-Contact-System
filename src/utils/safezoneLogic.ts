@@ -1,14 +1,20 @@
+import { parsePhoneNumberFromString, type CountryCode } from 'libphonenumber-js';
 import type {
   ContactPriority,
+  NotificationPreference,
   StudentProfile,
   TrustedContact,
 } from '../types/safezone';
 
 export interface ContactValidationResult {
   valid: boolean;
+  normalizedPhone: string;
   errors: {
     name?: string;
+    relationship?: string;
     phone?: string;
+    email?: string;
+    notification_preference?: string;
     duplicate?: string;
   };
 }
@@ -32,6 +38,39 @@ export interface AuthValidationResult {
   };
 }
 
+export interface CountryOption {
+  code: CountryCode;
+  label: string;
+  dialCode: string;
+  example: string;
+}
+
+export const SUPPORTED_COUNTRIES: CountryOption[] = [
+  { code: 'IN', label: 'India (+91)', dialCode: '+91', example: '+91 98765 43210' },
+  { code: 'US', label: 'United States (+1)', dialCode: '+1', example: '+1 415 555 0100' },
+  { code: 'CA', label: 'Canada (+1)', dialCode: '+1', example: '+1 416 555 0100' },
+  { code: 'GB', label: 'United Kingdom (+44)', dialCode: '+44', example: '+44 7700 900077' },
+  { code: 'AU', label: 'Australia (+61)', dialCode: '+61', example: '+61 412 345 678' },
+  { code: 'SG', label: 'Singapore (+65)', dialCode: '+65', example: '+65 8123 4567' },
+  { code: 'AE', label: 'UAE (+971)', dialCode: '+971', example: '+971 50 123 4567' },
+  { code: 'DE', label: 'Germany (+49)', dialCode: '+49', example: '+49 151 23456789' },
+  { code: 'FR', label: 'France (+33)', dialCode: '+33', example: '+33 6 12 34 56 78' },
+  { code: 'JP', label: 'Japan (+81)', dialCode: '+81', example: '+81 90 1234 5678' },
+];
+
+export const SUPPORTED_RELATIONSHIPS: string[] = [
+  'Mother',
+  'Father',
+  'Guardian',
+  'Sibling',
+  'Spouse / Partner',
+  'Roommate',
+  'Friend',
+  'Campus Security',
+  'Faculty Advisor',
+  'Other',
+];
+
 const PRIORITY_RANK: Record<ContactPriority, number> = {
   High: 0,
   Medium: 1,
@@ -42,16 +81,81 @@ export function normalizePhoneDigits(phone: string): string {
   return phone.replace(/\D/g, '');
 }
 
-export function isValidPhoneNumber(phone: string): boolean {
-  const trimmed = phone.trim();
-  if (!trimmed) return false;
-  if (!/^[+\d\s().-]+$/.test(trimmed)) return false;
-  const digits = normalizePhoneDigits(trimmed);
-  return digits.length >= 7 && digits.length <= 15;
+export function isSupportedCountryCode(code: string): code is CountryCode {
+  return SUPPORTED_COUNTRIES.some((c) => c.code === code.toUpperCase());
+}
+
+export function normalizePhoneForCountry(
+  rawPhone: string,
+  countryCode: string = 'IN'
+): { valid: boolean; e164: string; international: string; error?: string } {
+  const trimmed = rawPhone.trim();
+  const normalizedCountry = (
+    isSupportedCountryCode(countryCode) ? countryCode.toUpperCase() : 'IN'
+  ) as CountryCode;
+
+  if (!trimmed) {
+    return {
+      valid: false,
+      e164: '',
+      international: '',
+      error: 'Phone number is required.',
+    };
+  }
+
+  if (!/^[+\d\s().-]+$/.test(trimmed)) {
+    return {
+      valid: false,
+      e164: '',
+      international: '',
+      error: 'Phone number may contain only digits, spaces, +, (), ., or hyphens.',
+    };
+  }
+
+  const parsed = parsePhoneNumberFromString(trimmed, normalizedCountry);
+  if (!parsed || !parsed.isValid()) {
+    const country = SUPPORTED_COUNTRIES.find((c) => c.code === normalizedCountry);
+    return {
+      valid: false,
+      e164: '',
+      international: '',
+      error: country
+        ? `Enter a valid ${country.label.split(' (')[0]} phone number (e.g., ${country.example}).`
+        : 'Enter a valid phone number for the selected country.',
+    };
+  }
+
+  return {
+    valid: true,
+    e164: parsed.number,
+    international: parsed.formatInternational(),
+  };
+}
+
+export function isValidPhoneNumber(phone: string, countryCode: string = 'IN'): boolean {
+  return normalizePhoneForCountry(phone, countryCode).valid;
 }
 
 export function isValidEmail(email: string): boolean {
-  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
+  const trimmed = email.trim();
+  if (trimmed.length > 254) return false;
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed);
+}
+
+export function validatePasswordPolicy(password: string): string | undefined {
+  if (!password) {
+    return 'Password is required.';
+  }
+  if (password.length < 8) {
+    return 'Password must be at least 8 characters long.';
+  }
+  if (password.length > 128) {
+    return 'Password must be 128 characters or fewer.';
+  }
+  if (!/[A-Za-z]/.test(password) || !/\d/.test(password)) {
+    return 'Password must include at least one letter and one number.';
+  }
+  return undefined;
 }
 
 export function validateLoginInput(input: {
@@ -87,6 +191,8 @@ export function validateRegisterInput(input: {
     errors.name = 'Full name is required.';
   } else if (input.name.trim().length < 2) {
     errors.name = 'Full name must be at least 2 characters.';
+  } else if (input.name.trim().length > 100) {
+    errors.name = 'Full name must be 100 characters or fewer.';
   }
 
   if (!input.email.trim()) {
@@ -95,10 +201,9 @@ export function validateRegisterInput(input: {
     errors.email = 'Enter a valid email address.';
   }
 
-  if (!input.password) {
-    errors.password = 'Password is required.';
-  } else if (input.password.length < 6) {
-    errors.password = 'Password must be at least 6 characters.';
+  const passwordErr = validatePasswordPolicy(input.password);
+  if (passwordErr) {
+    errors.password = passwordErr;
   }
 
   if (input.confirmPassword !== input.password) {
@@ -117,10 +222,9 @@ export function validatePasswordResetInput(input: {
 }): AuthValidationResult {
   const errors: AuthValidationResult['errors'] = {};
 
-  if (!input.password) {
-    errors.password = 'New password is required.';
-  } else if (input.password.length < 6) {
-    errors.password = 'Password must be at least 6 characters.';
+  const passwordErr = validatePasswordPolicy(input.password);
+  if (passwordErr) {
+    errors.password = passwordErr;
   }
 
   if (input.confirmPassword !== input.password) {
@@ -134,40 +238,74 @@ export function validatePasswordResetInput(input: {
 }
 
 export function validateContactInput(
-  input: { name: string; phone: string; priority: ContactPriority },
+  input: {
+    name: string;
+    relationship?: string;
+    country_code?: string;
+    phone: string;
+    email?: string;
+    notification_preference?: NotificationPreference;
+    priority: ContactPriority;
+  },
   existingContacts: TrustedContact[],
   editingId?: string
 ): ContactValidationResult {
   const errors: ContactValidationResult['errors'] = {};
   const trimmedName = input.name.trim();
-  const trimmedPhone = input.phone.trim();
+  const trimmedRelationship = (input.relationship ?? 'Emergency Contact').trim();
+  const countryCode = input.country_code || 'IN';
+  const trimmedEmail = (input.email ?? '').trim().toLowerCase();
+  const pref = input.notification_preference ?? 'sms';
 
   if (!trimmedName) {
     errors.name = 'Full name is required.';
-  } else if (trimmedName.length < 2) {
-    errors.name = 'Name must be at least 2 characters long.';
+  } else if (trimmedName.length < 2 || trimmedName.length > 100) {
+    errors.name = 'Name must be between 2 and 100 characters.';
   }
 
-  if (!trimmedPhone) {
-    errors.phone = 'Phone number is required.';
-  } else if (!isValidPhoneNumber(trimmedPhone)) {
-    errors.phone = 'Enter a valid phone number (7 to 15 digits).';
+  if (!trimmedRelationship || trimmedRelationship.length < 2 || trimmedRelationship.length > 60) {
+    errors.relationship = 'Relationship must be between 2 and 60 characters.';
   }
 
-  if (!errors.name && !errors.phone) {
-    const incomingDigits = normalizePhoneDigits(trimmedPhone);
+  const phoneResult = normalizePhoneForCountry(input.phone, countryCode);
+  if (!phoneResult.valid) {
+    errors.phone = phoneResult.error;
+  }
+
+  if (trimmedEmail && !isValidEmail(trimmedEmail)) {
+    errors.email = 'Enter a valid email address or leave blank.';
+  }
+
+  if ((pref === 'email' || pref === 'both') && !trimmedEmail) {
+    errors.email = 'An email address is required when Email alerts are selected.';
+  }
+
+  if (!errors.name && !errors.phone && !errors.email) {
     const normalizedName = trimmedName.toLowerCase();
 
     const duplicate = existingContacts.find((contact) => {
       if (editingId && contact.id === editingId) return false;
-      const samePhone = normalizePhoneDigits(contact.phone) === incomingDigits;
+      const samePhone = contact.phone === phoneResult.e164 || normalizePhoneDigits(contact.phone) === normalizePhoneDigits(phoneResult.e164);
       const sameName = contact.name.trim().toLowerCase() === normalizedName;
-      return samePhone || sameName;
+      const sameEmail =
+        Boolean(trimmedEmail) &&
+        Boolean(contact.email) &&
+        contact.email.trim().toLowerCase() === trimmedEmail;
+      return samePhone || sameName || sameEmail;
     });
 
     if (duplicate) {
-      if (normalizePhoneDigits(duplicate.phone) === incomingDigits) {
+      if (
+        duplicate.phone === phoneResult.e164 ||
+        normalizePhoneDigits(duplicate.phone) === normalizePhoneDigits(phoneResult.e164)
+      ) {
         errors.duplicate = `An emergency contact with phone number ${duplicate.phone} (${duplicate.name}) already exists.`;
+      } else if (
+        trimmedEmail &&
+        duplicate.email &&
+        duplicate.email.trim().toLowerCase() === trimmedEmail
+      ) {
+        errors.duplicate = `An emergency contact with email ${duplicate.email} (${duplicate.name}) already exists.`;
       } else {
         errors.duplicate = `An emergency contact named "${duplicate.name}" already exists.`;
       }
@@ -176,6 +314,7 @@ export function validateContactInput(
 
   return {
     valid: Object.keys(errors).length === 0,
+    normalizedPhone: phoneResult.e164,
     errors,
   };
 }
@@ -190,6 +329,8 @@ export function validateProfileInput(
     errors.display_name = 'Student full name is required.';
   } else if (input.display_name.trim().length < 2) {
     errors.display_name = 'Name must be at least 2 characters.';
+  } else if (input.display_name.trim().length > 100) {
+    errors.display_name = 'Name must be 100 characters or fewer.';
   }
 
   const trimmedEmail = input.email.trim();
@@ -200,8 +341,8 @@ export function validateProfileInput(
   }
 
   if (input.phone.trim()) {
-    if (!isValidPhoneNumber(input.phone)) {
-      errors.phone = 'Enter a valid phone number (7 to 15 digits).';
+    if (!isValidPhoneNumber(input.phone, 'IN')) {
+      errors.phone = 'Enter a valid phone number with country code (e.g., +91 98765 43210).';
     }
   } else if (options?.requirePhone) {
     errors.phone = 'Phone number is required.';
@@ -216,7 +357,8 @@ export function validateProfileInput(
 export function filterAndSortContacts(
   contacts: TrustedContact[],
   query: string,
-  priorityFilter: ContactPriority | 'All' = 'All'
+  priorityFilter: ContactPriority | 'All' = 'All',
+  orderBy: 'priority' | 'custom' = 'priority'
 ): TrustedContact[] {
   const q = query.trim().toLowerCase();
   const qDigits = normalizePhoneDigits(q);
@@ -228,15 +370,29 @@ export function filterAndSortContacts(
       }
       if (!q) return true;
       const matchesName = contact.name.toLowerCase().includes(q);
+      const matchesRelationship = (contact.relationship ?? '').toLowerCase().includes(q);
+      const matchesEmail = (contact.email ?? '').toLowerCase().includes(q);
       const matchesPhone =
         contact.phone.toLowerCase().includes(q) ||
         (qDigits.length > 0 && normalizePhoneDigits(contact.phone).includes(qDigits));
       const matchesPriority = contact.priority.toLowerCase().includes(q);
-      return matchesName || matchesPhone || matchesPriority;
+      return (
+        matchesName ||
+        matchesRelationship ||
+        matchesEmail ||
+        matchesPhone ||
+        matchesPriority
+      );
     })
     .sort((a, b) => {
+      if (orderBy === 'custom') {
+        const orderDiff = (a.sort_order ?? 0) - (b.sort_order ?? 0);
+        if (orderDiff !== 0) return orderDiff;
+      }
       const rankDiff = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
       if (rankDiff !== 0) return rankDiff;
+      const orderDiff = (a.sort_order ?? 0) - (b.sort_order ?? 0);
+      if (orderDiff !== 0) return orderDiff;
       return a.name.localeCompare(b.name);
     });
 }
@@ -244,13 +400,15 @@ export function filterAndSortContacts(
 export function generateSosMessage(params: {
   studentName: string;
   location: string;
+  includeLocation?: boolean;
   situation?: string;
   includeTimestamp?: boolean;
   formattedTime?: string;
   tone?: 'standard' | 'concise';
 }): string {
   const name = params.studentName.trim() || '[Student Name]';
-  const location = params.location.trim() || '[Location]';
+  const includeLoc = params.includeLocation !== false && Boolean(params.location.trim());
+  const locationText = includeLoc ? params.location.trim() : 'Not shared';
   const situation =
     params.situation?.trim() || 'I may be facing an emergency situation.';
 
@@ -259,7 +417,7 @@ export function generateSosMessage(params: {
       params.includeTimestamp && params.formattedTime
         ? `\nTime: ${params.formattedTime}`
         : '';
-    return `Urgent: ${situation} My name is ${name}. Current location: ${location}.${timeLine}\nPlease call or reach out immediately.`;
+    return `Urgent: ${situation} My name is ${name}. Location: ${locationText}.${timeLine}\nPlease call or reach out immediately.`;
   }
 
   const timeSection =
@@ -270,7 +428,7 @@ export function generateSosMessage(params: {
   return `Hello, I need assistance. ${situation}
 
 My name is ${name}.
-My current location is ${location}.${timeSection}
+Location: ${locationText}.${timeSection}
 
 Please contact me as soon as possible.`;
 }
@@ -333,106 +491,3 @@ export function formatWhatsAppHref(message: string, phone?: string): string {
     ? `https://wa.me/${digits}?text=${encodedMessage}`
     : `https://wa.me/?text=${encodedMessage}`;
 }
-
-export interface NormalizedSupabaseConfig {
-  configured: boolean;
-  url: string;
-  key: string;
-  error: string | null;
-}
-
-function stripOuterQuotes(value: string): string {
-  const trimmed = value.trim();
-  if (
-    (trimmed.startsWith('"') && trimmed.endsWith('"')) ||
-    (trimmed.startsWith("'") && trimmed.endsWith("'"))
-  ) {
-    return trimmed.slice(1, -1).trim();
-  }
-  return trimmed;
-}
-
-export function normalizeSupabaseConfig(
-  rawUrl?: string,
-  rawKey?: string
-): NormalizedSupabaseConfig {
-  const cleanUrlInput = stripOuterQuotes(rawUrl ?? '');
-  const cleanKey = stripOuterQuotes(rawKey ?? '');
-
-  if (!cleanUrlInput || !cleanKey) {
-    return {
-      configured: false,
-      url: cleanUrlInput,
-      key: cleanKey,
-      error: null,
-    };
-  }
-
-  const withProtocol = /^https?:\/\//i.test(cleanUrlInput)
-    ? cleanUrlInput
-    : `https://${cleanUrlInput}`;
-
-  let parsed: URL;
-  try {
-    parsed = new URL(withProtocol);
-  } catch {
-    return {
-      configured: false,
-      url: '',
-      key: cleanKey,
-      error:
-        'VITE_SUPABASE_URL is not a valid URL. Use your base Project URL (for example: https://your-project-ref.supabase.co).',
-    };
-  }
-
-  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
-    return {
-      configured: false,
-      url: '',
-      key: cleanKey,
-      error: 'VITE_SUPABASE_URL must start with https://.',
-    };
-  }
-
-  // Catch accidental copy-paste of the Supabase web dashboard URL
-  if (
-    (parsed.hostname === 'supabase.com' || parsed.hostname === 'app.supabase.com') &&
-    parsed.pathname.includes('/dashboard/project/')
-  ) {
-    const match = parsed.pathname.match(/\/dashboard\/project\/([a-z0-9-]+)/i);
-    const suggested = match
-      ? `https://${match[1]}.supabase.co`
-      : 'https://<project-ref>.supabase.co';
-    return {
-      configured: false,
-      url: '',
-      key: cleanKey,
-      error: `VITE_SUPABASE_URL is set to your Supabase Dashboard URL. Replace it with your Project API URL: ${suggested}`,
-    };
-  }
-
-  // For Supabase Cloud domains, always strip any extra path (such as /rest/v1, /auth/v1, or trailing /)
-  // because @supabase/supabase-js appends /auth/v1 and /rest/v1 automatically.
-  const isSupabaseHost =
-    parsed.hostname.endsWith('.supabase.co') ||
-    parsed.hostname.endsWith('.supabase.in') ||
-    parsed.hostname.endsWith('.supabase.net');
-
-  let normalizedUrl: string;
-  if (isSupabaseHost) {
-    normalizedUrl = parsed.origin;
-  } else {
-    const strippedPath = parsed.pathname
-      .replace(/\/(rest|auth|storage|functions|realtime|graphql)\/v1.*$/i, '')
-      .replace(/\/+$/, '');
-    normalizedUrl = `${parsed.origin}${strippedPath}`;
-  }
-
-  return {
-    configured: true,
-    url: normalizedUrl,
-    key: cleanKey,
-    error: null,
-  };
-}
-

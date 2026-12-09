@@ -1,21 +1,37 @@
 import React, { useEffect, useState } from 'react';
 import { AlertTriangle, Loader2, X } from 'lucide-react';
-import type { ContactPriority, TrustedContact } from '../types/safezone';
-import { validateContactInput } from '../utils/safezoneLogic';
+import type {
+  ContactPriority,
+  NotificationPreference,
+  TrustedContact,
+} from '../types/safezone';
+import {
+  SUPPORTED_COUNTRIES,
+  SUPPORTED_RELATIONSHIPS,
+  validateContactInput,
+} from '../utils/safezoneLogic';
+import type { ContactInputPayload } from '../context/SafeZoneContext';
 
 interface AddContactModalProps {
   isOpen: boolean;
   editingContact: TrustedContact | null;
   existingContacts: TrustedContact[];
   onClose: () => void;
-  onSave: (data: {
-    name: string;
-    phone: string;
-    priority: ContactPriority;
-  }) => Promise<void>;
+  onSave: (data: ContactInputPayload) => Promise<void>;
 }
 
 const PRIORITIES: ContactPriority[] = ['High', 'Medium', 'Low'];
+
+const NOTIFICATION_PREFS: Array<{
+  value: NotificationPreference;
+  label: string;
+  helper: string;
+}> = [
+  { value: 'sms', label: 'SMS', helper: 'Send automated SMS when Twilio is configured' },
+  { value: 'email', label: 'Email', helper: 'Send alert email when email provider is configured' },
+  { value: 'both', label: 'SMS + Email', helper: 'Deliver via both SMS and email channels' },
+  { value: 'manual_only', label: 'Manual Call/App', helper: 'Use phone dialer, SMS app, or WhatsApp only' },
+];
 
 export function AddContactModal({
   isOpen,
@@ -25,13 +41,21 @@ export function AddContactModal({
   onSave,
 }: AddContactModalProps) {
   const [name, setName] = useState('');
+  const [relationshipSelect, setRelationshipSelect] = useState('Mother');
+  const [customRelationship, setCustomRelationship] = useState('');
+  const [countryCode, setCountryCode] = useState('IN');
   const [phone, setPhone] = useState('');
+  const [email, setEmail] = useState('');
+  const [notificationPref, setNotificationPref] =
+    useState<NotificationPreference>('sms');
   const [priority, setPriority] = useState<ContactPriority>('High');
   const [saving, setSaving] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
   const [errors, setErrors] = useState<{
     name?: string;
+    relationship?: string;
     phone?: string;
+    email?: string;
     duplicate?: string;
   }>({});
 
@@ -39,11 +63,27 @@ export function AddContactModal({
     if (!isOpen) return;
     if (editingContact) {
       setName(editingContact.name);
+      const rel = editingContact.relationship || 'Mother';
+      if (SUPPORTED_RELATIONSHIPS.includes(rel)) {
+        setRelationshipSelect(rel);
+        setCustomRelationship('');
+      } else {
+        setRelationshipSelect('Other');
+        setCustomRelationship(rel);
+      }
+      setCountryCode(editingContact.country_code || 'IN');
       setPhone(editingContact.phone);
+      setEmail(editingContact.email || '');
+      setNotificationPref(editingContact.notification_preference || 'sms');
       setPriority(editingContact.priority);
     } else {
       setName('');
+      setRelationshipSelect('Mother');
+      setCustomRelationship('');
+      setCountryCode('IN');
       setPhone('');
+      setEmail('');
+      setNotificationPref('sms');
       setPriority('High');
     }
     setErrors({});
@@ -62,12 +102,28 @@ export function AddContactModal({
 
   if (!isOpen) return null;
 
+  const effectiveRelationship =
+    relationshipSelect === 'Other' && customRelationship.trim()
+      ? customRelationship.trim()
+      : relationshipSelect;
+
+  const selectedCountry =
+    SUPPORTED_COUNTRIES.find((c) => c.code === countryCode) ?? SUPPORTED_COUNTRIES[0];
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setServerError(null);
 
     const validation = validateContactInput(
-      { name, phone, priority },
+      {
+        name,
+        relationship: effectiveRelationship,
+        country_code: countryCode,
+        phone,
+        email,
+        notification_preference: notificationPref,
+        priority,
+      },
       existingContacts,
       editingContact?.id
     );
@@ -81,7 +137,11 @@ export function AddContactModal({
     try {
       await onSave({
         name: name.trim(),
-        phone: phone.trim(),
+        relationship: effectiveRelationship,
+        country_code: countryCode,
+        phone: validation.normalizedPhone,
+        email: email.trim().toLowerCase(),
+        notification_preference: notificationPref,
         priority,
       });
       onClose();
@@ -96,12 +156,12 @@ export function AddContactModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-navy-950/60 backdrop-blur-[2px]"
+      className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-navy-950/60 backdrop-blur-[2px] overflow-y-auto"
       role="dialog"
       aria-modal="true"
       aria-labelledby="contact-modal-title"
     >
-      <div className="w-full max-w-md bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden">
+      <div className="w-full max-w-lg bg-white border border-slate-200 rounded-2xl shadow-xl overflow-hidden my-auto">
         <div className="px-6 py-4 border-b border-slate-100 flex items-center justify-between">
           <h2
             id="contact-modal-title"
@@ -131,74 +191,232 @@ export function AddContactModal({
             </div>
           )}
 
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <div>
+              <label
+                htmlFor="contact-full-name"
+                className="block text-sm font-medium text-slate-700 mb-1.5"
+              >
+                Full Name <span className="text-red-600">*</span>
+              </label>
+              <input
+                id="contact-full-name"
+                type="text"
+                value={name}
+                onChange={(e) => {
+                  setName(e.target.value);
+                  if (errors.name || errors.duplicate) {
+                    setErrors((prev) => ({
+                      ...prev,
+                      name: undefined,
+                      duplicate: undefined,
+                    }));
+                  }
+                }}
+                placeholder="e.g., Sunita Verma"
+                aria-invalid={Boolean(errors.name)}
+                className={`w-full px-3.5 py-2.5 rounded-lg border text-sm text-navy-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-navy-700/20 ${
+                  errors.name
+                    ? 'border-red-500 focus:border-red-600'
+                    : 'border-slate-300 focus:border-navy-700'
+                }`}
+              />
+              {errors.name && (
+                <p className="mt-1 text-xs text-red-600" role="alert">
+                  {errors.name}
+                </p>
+              )}
+            </div>
+
+            <div>
+              <label
+                htmlFor="contact-relationship"
+                className="block text-sm font-medium text-slate-700 mb-1.5"
+              >
+                Relationship <span className="text-red-600">*</span>
+              </label>
+              <select
+                id="contact-relationship"
+                value={relationshipSelect}
+                onChange={(e) => {
+                  setRelationshipSelect(e.target.value);
+                  if (errors.relationship) {
+                    setErrors((prev) => ({ ...prev, relationship: undefined }));
+                  }
+                }}
+                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-navy-900 focus:outline-none focus:border-navy-700 focus:ring-2 focus:ring-navy-700/20"
+              >
+                {SUPPORTED_RELATIONSHIPS.map((rel) => (
+                  <option key={rel} value={rel}>
+                    {rel}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {relationshipSelect === 'Other' && (
+            <div>
+              <label
+                htmlFor="contact-custom-relationship"
+                className="block text-sm font-medium text-slate-700 mb-1.5"
+              >
+                Specify Relationship
+              </label>
+              <input
+                id="contact-custom-relationship"
+                type="text"
+                value={customRelationship}
+                onChange={(e) => {
+                  setCustomRelationship(e.target.value);
+                  if (errors.relationship) {
+                    setErrors((prev) => ({ ...prev, relationship: undefined }));
+                  }
+                }}
+                placeholder="e.g., Hostel Warden or Aunt"
+                className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 text-sm text-navy-900 focus:outline-none focus:border-navy-700 focus:ring-2 focus:ring-navy-700/20"
+              />
+              {errors.relationship && (
+                <p className="mt-1 text-xs text-red-600" role="alert">
+                  {errors.relationship}
+                </p>
+              )}
+            </div>
+          )}
+
+          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3">
+            <div className="sm:col-span-5">
+              <label
+                htmlFor="contact-country-code"
+                className="block text-sm font-medium text-slate-700 mb-1.5"
+              >
+                Country <span className="text-red-600">*</span>
+              </label>
+              <select
+                id="contact-country-code"
+                value={countryCode}
+                onChange={(e) => {
+                  setCountryCode(e.target.value);
+                  if (errors.phone || errors.duplicate) {
+                    setErrors((prev) => ({
+                      ...prev,
+                      phone: undefined,
+                      duplicate: undefined,
+                    }));
+                  }
+                }}
+                className="w-full px-3 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-navy-900 focus:outline-none focus:border-navy-700 focus:ring-2 focus:ring-navy-700/20"
+              >
+                {SUPPORTED_COUNTRIES.map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="sm:col-span-7">
+              <label
+                htmlFor="contact-phone-number"
+                className="block text-sm font-medium text-slate-700 mb-1.5"
+              >
+                Phone Number <span className="text-red-600">*</span>
+              </label>
+              <input
+                id="contact-phone-number"
+                type="tel"
+                value={phone}
+                onChange={(e) => {
+                  setPhone(e.target.value);
+                  if (errors.phone || errors.duplicate) {
+                    setErrors((prev) => ({
+                      ...prev,
+                      phone: undefined,
+                      duplicate: undefined,
+                    }));
+                  }
+                }}
+                placeholder={selectedCountry.example}
+                aria-invalid={Boolean(errors.phone)}
+                className={`w-full px-3.5 py-2.5 rounded-lg border text-sm font-mono text-navy-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-navy-700/20 ${
+                  errors.phone
+                    ? 'border-red-500 focus:border-red-600'
+                    : 'border-slate-300 focus:border-navy-700'
+                }`}
+              />
+            </div>
+          </div>
+          {errors.phone && (
+            <p className="-mt-2 text-xs text-red-600" role="alert">
+              {errors.phone}
+            </p>
+          )}
+
           <div>
             <label
-              htmlFor="contact-full-name"
+              htmlFor="contact-email-input"
               className="block text-sm font-medium text-slate-700 mb-1.5"
             >
-              Full Name <span className="text-red-600">*</span>
+              Email Address{' '}
+              <span className="text-slate-400 font-normal">
+                {notificationPref === 'email' || notificationPref === 'both'
+                  ? '(Required for email alerts)'
+                  : '(Optional)'}
+              </span>
             </label>
             <input
-              id="contact-full-name"
-              type="text"
-              value={name}
+              id="contact-email-input"
+              type="email"
+              value={email}
               onChange={(e) => {
-                setName(e.target.value);
-                if (errors.name || errors.duplicate) {
+                setEmail(e.target.value);
+                if (errors.email || errors.duplicate) {
                   setErrors((prev) => ({
                     ...prev,
-                    name: undefined,
+                    email: undefined,
                     duplicate: undefined,
                   }));
                 }
               }}
-              placeholder="e.g., Sunita Verma"
+              placeholder="contact@example.com"
+              aria-invalid={Boolean(errors.email)}
               className={`w-full px-3.5 py-2.5 rounded-lg border text-sm text-navy-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-navy-700/20 ${
-                errors.name
+                errors.email
                   ? 'border-red-500 focus:border-red-600'
                   : 'border-slate-300 focus:border-navy-700'
               }`}
             />
-            {errors.name && (
+            {errors.email && (
               <p className="mt-1 text-xs text-red-600" role="alert">
-                {errors.name}
+                {errors.email}
               </p>
             )}
           </div>
 
           <div>
             <label
-              htmlFor="contact-phone-number"
+              htmlFor="contact-notification-pref"
               className="block text-sm font-medium text-slate-700 mb-1.5"
             >
-              Phone Number <span className="text-red-600">*</span>
+              Notification Preference
             </label>
-            <input
-              id="contact-phone-number"
-              type="tel"
-              value={phone}
+            <select
+              id="contact-notification-pref"
+              value={notificationPref}
               onChange={(e) => {
-                setPhone(e.target.value);
-                if (errors.phone || errors.duplicate) {
-                  setErrors((prev) => ({
-                    ...prev,
-                    phone: undefined,
-                    duplicate: undefined,
-                  }));
+                setNotificationPref(e.target.value as NotificationPreference);
+                if (errors.email) {
+                  setErrors((prev) => ({ ...prev, email: undefined }));
                 }
               }}
-              placeholder="e.g., +91 98765 43210"
-              className={`w-full px-3.5 py-2.5 rounded-lg border text-sm font-mono text-navy-900 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-navy-700/20 ${
-                errors.phone
-                  ? 'border-red-500 focus:border-red-600'
-                  : 'border-slate-300 focus:border-navy-700'
-              }`}
-            />
-            {errors.phone && (
-              <p className="mt-1 text-xs text-red-600" role="alert">
-                {errors.phone}
-              </p>
-            )}
+              className="w-full px-3.5 py-2.5 rounded-lg border border-slate-300 bg-white text-sm text-navy-900 focus:outline-none focus:border-navy-700 focus:ring-2 focus:ring-navy-700/20"
+            >
+              {NOTIFICATION_PREFS.map((pref) => (
+                <option key={pref.value} value={pref.value}>
+                  {pref.label} — {pref.helper}
+                </option>
+              ))}
+            </select>
           </div>
 
           <div>

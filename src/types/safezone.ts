@@ -1,22 +1,20 @@
 export type ContactPriority = 'High' | 'Medium' | 'Low';
 
-/**
- * Matches Supabase `contacts` table:
- * id, user_id, name, phone, priority
- */
+export type NotificationPreference = 'sms' | 'email' | 'both' | 'manual_only';
+
 export interface TrustedContact {
   id: string;
   user_id: string;
   name: string;
+  relationship: string;
+  country_code: string;
   phone: string;
+  email: string;
+  notification_preference: NotificationPreference;
   priority: ContactPriority;
+  sort_order: number;
 }
 
-/**
- * Matches Supabase `profiles` table (`user_id`, `display_name`)
- * enriched with authenticated user metadata (`email`, `created_at`, `last_sign_in_at`)
- * and optional `safety_settings` fields (`phone`, `campus_info`, `use_initials_avatar`).
- */
 export interface StudentProfile {
   user_id: string;
   display_name: string;
@@ -24,13 +22,14 @@ export interface StudentProfile {
   phone: string;
   campus_info: string;
   use_initials_avatar: boolean;
+  has_recovery_key?: boolean;
+  recovery_key_updated_at?: string | null;
+  pending_email?: string | null;
+  pending_email_expires_at?: number | null;
   created_at?: string;
   last_sign_in_at?: string;
 }
 
-/**
- * Persisted in `public.safety_settings` table (see supabase/migrations/001_safezone_setup.sql).
- */
 export interface SafetyPreferences {
   include_timestamp_in_draft: boolean;
   auto_select_high_priority: boolean;
@@ -40,16 +39,73 @@ export interface SafetyPreferences {
   default_contact_ids: string[];
 }
 
-/**
- * Matches Supabase `sos_drafts` table:
- * id, user_id, message, location_text, created_at
- */
 export interface SosDraft {
   id: string;
   user_id: string;
   message: string;
   location_text: string;
   created_at: string;
+}
+
+export interface ProviderCapabilities {
+  smsConfigured: boolean;
+  smsProvider: 'twilio' | 'mock' | null;
+  emailConfigured: boolean;
+  emailProvider: 'resend' | 'smtp' | 'mock' | null;
+  pushConfigured: boolean;
+  emergencyServicesConfigured: boolean;
+  testModeAvailable: boolean;
+  mockProvidersActive: boolean;
+}
+
+export type SosAlertMode = 'live' | 'test';
+
+export type SosAlertStatus =
+  | 'scheduled'
+  | 'cancelled'
+  | 'dispatching'
+  | 'completed'
+  | 'partial_failure'
+  | 'failed'
+  | 'unavailable';
+
+export type DeliveryStatus =
+  | 'pending'
+  | 'delivered'
+  | 'failed'
+  | 'unavailable'
+  | 'simulated'
+  | 'cancelled';
+
+export interface SosAlertDelivery {
+  id: string;
+  alert_id: string;
+  contact_id: string | null;
+  recipient_name: string;
+  recipient_relationship: string;
+  recipient_target: string;
+  channel: 'sms' | 'email';
+  status: DeliveryStatus;
+  provider: string | null;
+  provider_message_id: string | null;
+  attempts: number;
+  error_message: string | null;
+  updated_at: string;
+}
+
+export interface SosAlertRecord {
+  id: string;
+  user_id: string;
+  idempotency_key: string;
+  mode: SosAlertMode;
+  status: SosAlertStatus;
+  message: string;
+  location_included: boolean;
+  location_summary: string;
+  cancel_deadline: number;
+  created_at: string;
+  dispatched_at: string | null;
+  deliveries: SosAlertDelivery[];
 }
 
 export interface ActivityNotification {

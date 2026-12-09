@@ -2,7 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Loader2, Lock, MapPin, Save, ShieldCheck, User } from 'lucide-react';
 import { useSafeZone } from '../context/SafeZoneContext';
-import type { ContactPriority, SafetyPreferences, StudentProfile } from '../types/safezone';
+import type {
+  ContactPriority,
+  SafetyPreferences,
+  StudentProfile,
+  TrustedContact,
+} from '../types/safezone';
 import { filterAndSortContacts, validateProfileInput } from '../utils/safezoneLogic';
 import { UserAvatar } from '../components/UserAvatar';
 
@@ -75,14 +80,20 @@ export function SafetySetup() {
   };
 
   const handlePriorityChange = async (
-    contactId: string,
-    name: string,
-    phone: string,
+    contact: TrustedContact,
     nextPriority: ContactPriority
   ) => {
-    setUpdatingContactId(contactId);
+    setUpdatingContactId(contact.id);
     try {
-      await updateContact(contactId, { name, phone, priority: nextPriority });
+      await updateContact(contact.id, {
+        name: contact.name,
+        relationship: contact.relationship || 'Emergency Contact',
+        country_code: contact.country_code || 'IN',
+        phone: contact.phone,
+        email: contact.email || '',
+        notification_preference: contact.notification_preference || 'sms',
+        priority: nextPriority,
+      });
     } finally {
       setUpdatingContactId(null);
     }
@@ -294,7 +305,7 @@ export function SafetySetup() {
             Default Emergency Contacts & Priority Levels
           </p>
           <p className="text-xs text-slate-500 mt-0.5">
-            Check contacts to pre-select them in SOS Message Preview, or update their priority level directly.
+            Check contacts to pre-select them in the SOS workflow, or update their priority level directly.
           </p>
 
           {sortedContacts.length === 0 ? (
@@ -324,7 +335,10 @@ export function SafetySetup() {
                       />
                       <div className="min-w-0">
                         <p className="text-sm font-medium text-navy-900 truncate">
-                          {contact.name}
+                          {contact.name}{' '}
+                          <span className="text-xs font-normal text-slate-500">
+                            · {contact.relationship || 'Emergency Contact'}
+                          </span>
                         </p>
                         <p className="text-xs text-slate-500 font-mono tabular-nums truncate">
                           {contact.phone}
@@ -345,9 +359,7 @@ export function SafetySetup() {
                         disabled={isUpdating}
                         onChange={(e) =>
                           void handlePriorityChange(
-                            contact.id,
-                            contact.name,
-                            contact.phone,
+                            contact,
                             e.target.value as ContactPriority
                           )
                         }
@@ -384,7 +396,7 @@ export function SafetySetup() {
               Fallback to High-Priority contacts
             </span>
             <span className="text-xs text-slate-500">
-              If no default contacts are checked above, automatically select High priority contacts in SOS drafts.
+              If no default contacts are checked above, automatically select High priority contacts in SOS alerts and drafts.
             </span>
           </div>
         </label>
@@ -469,7 +481,7 @@ export function SafetySetup() {
                 Include current date and time in generated SOS messages
               </span>
               <span className="text-xs text-slate-500">
-                Adds the timestamp when generating an SOS draft.
+                Adds the timestamp when generating an SOS alert or draft.
               </span>
             </div>
           </label>
@@ -488,7 +500,7 @@ export function SafetySetup() {
             />
             <div>
               <span className="text-sm font-medium text-slate-800 block">
-                Log activity notifications when SOS drafts are saved
+                Log activity notifications when SOS drafts or alerts are saved
               </span>
               <span className="text-xs text-slate-500">
                 Records confirmation entries in your session notification log.
@@ -504,7 +516,7 @@ export function SafetySetup() {
           <div className="flex items-center gap-2.5">
             <Lock className="w-4 h-4 text-navy-700" aria-hidden="true" />
             <h3 className="text-base font-display font-bold text-navy-900">
-              Privacy and Permissions
+              Privacy and Location Permissions
             </h3>
           </div>
           <span
@@ -517,11 +529,15 @@ export function SafetySetup() {
         <div className="space-y-2.5 text-sm text-slate-600 leading-relaxed">
           <p>
             <strong className="font-semibold text-navy-900">Account-isolated storage:</strong>{' '}
-            Your profile, emergency contacts, SOS drafts, and safety settings are stored in SafeZone&apos;s built-in database and strictly scoped to your authenticated student account.
+            Your profile, emergency contacts, SOS drafts, and alert history are stored in SafeZone&apos;s server database and scoped strictly to your signed-in account. You can export or delete your data anytime from{' '}
+            <Link to="/profile" className="text-navy-800 font-semibold underline">
+              Profile
+            </Link>
+            .
           </p>
           <p>
             <strong className="font-semibold text-navy-900">Location privacy:</strong>{' '}
-            SafeZone never collects device GPS silently or in the background. Location is only queried when you explicitly click the location button, and manual entry is always available.
+            SafeZone never collects device coordinates silently or in the background. Location is only requested when you explicitly press the location button and approve sharing; you can always decline and enter a campus landmark manually.
           </p>
         </div>
 

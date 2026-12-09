@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
-import { AlertCircle, Loader2, Lock, Mail } from 'lucide-react';
+import { AlertCircle, Loader2, Lock, Mail, Shield } from 'lucide-react';
 import { useSafeZone } from '../context/SafeZoneContext';
 import { validateLoginInput } from '../utils/safezoneLogic';
 
@@ -62,7 +62,7 @@ export function Login() {
             Sign in to SAFEZONE
           </h1>
           <p className="mt-1 text-sm text-slate-600">
-            Access your Emergency Contacts and SOS message drafts
+            Access your emergency contacts, preferences, and SOS alerts
           </p>
         </div>
 
@@ -95,6 +95,7 @@ export function Login() {
                   type="email"
                   autoComplete="email"
                   value={email}
+                  aria-invalid={Boolean(errors.email)}
                   onChange={(e) => {
                     setEmail(e.target.value);
                     if (errors.email) setErrors((p) => ({ ...p, email: undefined }));
@@ -139,6 +140,7 @@ export function Login() {
                   type="password"
                   autoComplete="current-password"
                   value={password}
+                  aria-invalid={Boolean(errors.password)}
                   onChange={(e) => {
                     setPassword(e.target.value);
                     if (errors.password) setErrors((p) => ({ ...p, password: undefined }));
@@ -177,6 +179,16 @@ export function Login() {
               Create a student account
             </Link>
           </p>
+        </div>
+
+        <div className="text-center text-xs text-slate-500 flex items-center justify-center gap-1.5">
+          <Shield className="w-3.5 h-3.5 text-slate-400" aria-hidden="true" />
+          <span>
+            Sessions use HttpOnly cookies.{' '}
+            <Link to="/privacy" className="text-navy-800 font-medium hover:underline">
+              Privacy & Data Practices
+            </Link>
+          </span>
         </div>
       </div>
     </div>

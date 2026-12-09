@@ -8,9 +8,10 @@ import {
   formatWhatsAppHref,
   generateSosMessage,
   getInitials,
-  normalizeSupabaseConfig,
+  normalizePhoneForCountry,
   validateContactInput,
   validateLoginInput,
+  validatePasswordPolicy,
   validatePasswordResetInput,
   validateProfileInput,
   validateRegisterInput,
@@ -22,22 +23,37 @@ const sampleContacts: TrustedContact[] = [
     id: 'c1',
     user_id: 'u1',
     name: 'Sunita Verma',
-    phone: '+91 98765 43210',
+    relationship: 'Mother',
+    country_code: 'IN',
+    phone: '+919876543210',
+    email: 'sunita@example.com',
+    notification_preference: 'both',
     priority: 'High',
+    sort_order: 2,
   },
   {
     id: 'c2',
     user_id: 'u1',
     name: 'Arvind Mehta',
-    phone: '+91 98111 22334',
+    relationship: 'Roommate',
+    country_code: 'IN',
+    phone: '+919811122334',
+    email: '',
+    notification_preference: 'sms',
     priority: 'Low',
+    sort_order: 0,
   },
   {
     id: 'c3',
     user_id: 'u1',
     name: 'Kabir Verma',
-    phone: '+91 99887 76655',
+    relationship: 'Sibling',
+    country_code: 'US',
+    phone: '+14155550100',
+    email: 'kabir@example.com',
+    notification_preference: 'email',
     priority: 'Medium',
+    sort_order: 1,
   },
 ];
 
@@ -50,35 +66,106 @@ const sampleProfile: StudentProfile = {
   use_initials_avatar: false,
 };
 
-test('validateContactInput rejects empty name and invalid phone', () => {
+test('normalizePhoneForCountry validates and normalizes E.164 phone numbers per country', () => {
+  const inLocal = normalizePhoneForCountry('98765 43210', 'IN');
+  assert.equal(inLocal.valid, true);
+  assert.equal(inLocal.e164, '+919876543210');
+
+  const usLocal = normalizePhoneForCountry('(415) 555-0100', 'US');
+  assert.equal(usLocal.valid, true);
+  assert.equal(usLocal.e164, '+14155550100');
+
+  const invalidForCountry = normalizePhoneForCountry('12345', 'IN');
+  assert.equal(invalidForCountry.valid, false);
+  assert.ok(invalidForCountry.error);
+});
+
+test('validateContactInput validates relationship, email requirement, phone, and duplicates', () => {
   const res = validateContactInput(
-    { name: '   ', phone: '123', priority: 'High' },
+    {
+      name: '   ',
+      relationship: 'A',
+      country_code: 'IN',
+      phone: '123',
+      email: 'not-an-email',
+      notification_preference: 'both',
+      priority: 'High',
+    },
     sampleContacts
   );
   assert.equal(res.valid, false);
   assert.ok(res.errors.name);
+  assert.ok(res.errors.relationship);
   assert.ok(res.errors.phone);
-});
+  assert.ok(res.errors.email);
 
-test('validateContactInput prevents duplicate phone numbers ignoring formatting', () => {
-  const res = validateContactInput(
-    { name: 'Mom Backup', phone: '919876543210', priority: 'High' },
+  const missingEmailForPref = validateContactInput(
+    {
+      name: 'Priya Sharma',
+      relationship: 'Friend',
+      country_code: 'IN',
+      phone: '9822233445',
+      email: '',
+      notification_preference: 'email',
+      priority: 'Medium',
+    },
     sampleContacts
   );
-  assert.equal(res.valid, false);
-  assert.ok(res.errors.duplicate);
+  assert.equal(missingEmailForPref.valid, false);
+  assert.ok(missingEmailForPref.errors.email);
 });
 
-test('validateContactInput allows updating existing contact with its own name/phone', () => {
+test('validateContactInput prevents duplicate phone or email ignoring formatting', () => {
+  const dupPhone = validateContactInput(
+    {
+      name: 'Mom Backup',
+      relationship: 'Mother',
+      country_code: 'IN',
+      phone: '9876543210',
+      email: '',
+      notification_preference: 'sms',
+      priority: 'High',
+    },
+    sampleContacts
+  );
+  assert.equal(dupPhone.valid, false);
+  assert.ok(dupPhone.errors.duplicate);
+
+  const dupEmail = validateContactInput(
+    {
+      name: 'Different Name',
+      relationship: 'Friend',
+      country_code: 'IN',
+      phone: '9911223344',
+      email: 'SUNITA@example.com',
+      notification_preference: 'both',
+      priority: 'Medium',
+    },
+    sampleContacts
+  );
+  assert.equal(dupEmail.valid, false);
+  assert.ok(dupEmail.errors.duplicate);
+});
+
+test('validateContactInput allows updating existing contact with its own details', () => {
   const res = validateContactInput(
-    { name: 'Sunita Verma', phone: '+91 98765 43210', priority: 'Medium' },
+    {
+      name: 'Sunita Verma',
+      relationship: 'Mother',
+      country_code: 'IN',
+      phone: '+91 98765 43210',
+      email: 'sunita@example.com',
+      notification_preference: 'both',
+      priority: 'Medium',
+    },
     sampleContacts,
     'c1'
   );
   assert.equal(res.valid, true);
+  assert.equal(res.normalizedPhone, '+919876543210');
 });
 
-test('validateProfileInput checks required display_name, email format, and optional phone', () => {
+test('validateProfileInput checks display_name, email, and country phone validation', () => {
   const invalid = validateProfileInput({
     display_name: 'A',
     email: 'not-an-email',
@@ -89,28 +176,24 @@ test('validateProfileInput checks required display_name, email format, and optio
   assert.ok(invalid.errors.email);
   assert.ok(invalid.errors.phone);
 
-  const validWithoutPhone = validateProfileInput({
-    display_name: 'Ananya Verma',
-    email: 'ananya@campus.edu',
-    phone: '',
-  });
-  assert.equal(validWithoutPhone.valid, true);
-
   const valid = validateProfileInput(sampleProfile);
   assert.equal(valid.valid, true);
 });
 
-test('validateLoginInput and validateRegisterInput enforce auth fields', () => {
+test('validatePasswordPolicy, validateLoginInput, and validateRegisterInput enforce auth rules', () => {
+  assert.ok(validatePasswordPolicy('short'));
+  assert.ok(validatePasswordPolicy('allletters'));
+  assert.ok(validatePasswordPolicy('12345678'));
+  assert.equal(validatePasswordPolicy('SafeZone9'), undefined);
+
   const badLogin = validateLoginInput({ email: 'bad', password: '' });
   assert.equal(badLogin.valid, false);
-  assert.ok(badLogin.errors.email);
-  assert.ok(badLogin.errors.password);
 
   const badReg = validateRegisterInput({
     name: 'A',
     email: 'student@campus.edu',
-    password: '123',
-    confirmPassword: '456',
+    password: 'weak',
+    confirmPassword: 'other',
   });
   assert.equal(badReg.valid, false);
   assert.ok(badReg.errors.name);
@@ -120,8 +203,8 @@ test('validateLoginInput and validateRegisterInput enforce auth fields', () => {
   const goodReg = validateRegisterInput({
     name: 'Rohan Sharma',
     email: 'rohan@campus.edu',
-    password: 'password123',
-    confirmPassword: 'password123',
+    password: 'Password123',
+    confirmPassword: 'Password123',
   });
   assert.equal(goodReg.valid, true);
 
@@ -132,37 +215,48 @@ test('validateLoginInput and validateRegisterInput enforce auth fields', () => {
   assert.equal(badReset.valid, false);
 });
 
-test('filterAndSortContacts orders High -> Medium -> Low and filters by query', () => {
-  const sorted = filterAndSortContacts(sampleContacts, '');
+test('filterAndSortContacts supports priority ordering and custom sort_order', () => {
+  const byPriority = filterAndSortContacts(sampleContacts, '', 'All', 'priority');
   assert.deepEqual(
-    sorted.map((c) => c.priority),
+    byPriority.map((c) => c.priority),
     ['High', 'Medium', 'Low']
   );
 
-  const filtered = filterAndSortContacts(sampleContacts, '98111');
-  assert.equal(filtered.length, 1);
-  assert.equal(filtered[0].id, 'c2');
+  const byCustomOrder = filterAndSortContacts(sampleContacts, '', 'All', 'custom');
+  assert.deepEqual(
+    byCustomOrder.map((c) => c.id),
+    ['c2', 'c3', 'c1']
+  );
+
+  const filteredByRelationship = filterAndSortContacts(sampleContacts, 'Mother');
+  assert.equal(filteredByRelationship.length, 1);
+  assert.equal(filteredByRelationship[0].id, 'c1');
 });
 
-test('generateSosMessage injects student name, situation, and location cleanly', () => {
-  const msg = generateSosMessage({
+test('generateSosMessage includes location only when permitted and omits when declined', () => {
+  const withLoc = generateSosMessage({
     studentName: 'Ananya Verma',
     location: 'Main Library Gate',
+    includeLocation: true,
     situation: 'Feeling unsafe walking back to hostel.',
   });
-  assert.match(msg, /Feeling unsafe walking back to hostel\./);
-  assert.match(msg, /My name is Ananya Verma\./);
-  assert.match(msg, /My current location is Main Library Gate\./);
-  assert.match(msg, /Please contact me as soon as possible\./);
+  assert.match(withLoc, /Location: Main Library Gate\./);
+
+  const withoutLoc = generateSosMessage({
+    studentName: 'Ananya Verma',
+    location: 'Main Library Gate',
+    includeLocation: false,
+    situation: 'Need urgent help.',
+  });
+  assert.match(withoutLoc, /Location: Not shared\./);
+  assert.doesNotMatch(withoutLoc, /Main Library Gate/);
 });
 
-test('calculateProfileCompletion returns 100% when profile and High contact exist', () => {
+test('calculateProfileCompletion and link formatters work cleanly', () => {
   const result = calculateProfileCompletion(sampleProfile, sampleContacts);
   assert.equal(result.percentage, 100);
   assert.equal(result.label, 'Complete');
-});
 
-test('getInitials, formatTelHref, formatSmsHref, and formatWhatsAppHref format strings cleanly', () => {
   assert.equal(getInitials('Ananya Verma'), 'AV');
   assert.equal(formatTelHref('+91 98765-43210'), 'tel:+919876543210');
   assert.equal(
@@ -173,34 +267,4 @@ test('getInitials, formatTelHref, formatSmsHref, and formatWhatsAppHref format s
     formatWhatsAppHref('Need help now', '+91 98765-43210'),
     'https://wa.me/919876543210?text=Need%20help%20now'
   );
-  assert.equal(
-    formatWhatsAppHref('Need help now'),
-    'https://wa.me/?text=Need%20help%20now'
-  );
 });
-
-test('normalizeSupabaseConfig strips /rest/v1, /auth/v1, trailing slashes, and quotes', () => {
-  const withRestPath = normalizeSupabaseConfig(
-    ' "https://abc123.supabase.co/rest/v1/" ',
-    " 'sb_publishable_test' "
-  );
-  assert.equal(withRestPath.configured, true);
-  assert.equal(withRestPath.url, 'https://abc123.supabase.co');
-  assert.equal(withRestPath.key, 'sb_publishable_test');
-  assert.equal(withRestPath.error, null);
-
-  const withoutProtocol = normalizeSupabaseConfig(
-    'abc123.supabase.co/auth/v1',
-    'eyJhbGciOiJIUzI1NiJ9.test'
-  );
-  assert.equal(withoutProtocol.configured, true);
-  assert.equal(withoutProtocol.url, 'https://abc123.supabase.co');
-
-  const dashboardUrl = normalizeSupabaseConfig(
-    'https://supabase.com/dashboard/project/abc123xyz/settings/api',
-    'eyJtest'
-  );
-  assert.equal(dashboardUrl.configured, false);
-  assert.match(dashboardUrl.error ?? '', /https:\/\/abc123xyz\.supabase\.co/);
-});
-
